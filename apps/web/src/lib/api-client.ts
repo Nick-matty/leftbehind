@@ -74,25 +74,33 @@ export interface Place {
 }
 
 // Nearby places API
-export async function fetchNearbyPlaces(params: {
-  kind?: string;
-  city?: string;
-  country_code?: string;
-  radius_km?: number;
-  page?: number;
-  limit?: number;
-}): Promise<PaginatedResponse<PlaceSummary>> {
+export async function fetchNearbyPlaces(
+  params: {
+    q?: string;
+    kind?: string;
+    destination_id?: string;
+    city?: string;
+    country_code?: string;
+    page?: number;
+    limit?: number;
+  },
+  signal?: AbortSignal,
+): Promise<PaginatedResponse<PlaceSummary>> {
   const url = new URL(`${API_BASE}/api/places`);
-  if (params.kind) url.searchParams.set('kind', params.kind);
-  if (params.city) url.searchParams.set('city', params.city);
-  if (params.country_code) url.searchParams.set('country_code', params.country_code);
-  if (params.radius_km) url.searchParams.set('radius_km', String(params.radius_km));
-  if (params.page) url.searchParams.set('page', String(params.page));
-  if (params.limit) url.searchParams.set('limit', String(params.limit));
+  if (params.q) url.searchParams.set("q", params.q);
+  if (params.kind) url.searchParams.set("kind", params.kind);
+  if (params.destination_id) url.searchParams.set("destination_id", params.destination_id);
+  if (params.city) url.searchParams.set("city", params.city);
+  if (params.country_code) url.searchParams.set("country_code", params.country_code);
+  if (params.page) url.searchParams.set("page", String(params.page));
+  if (params.limit) url.searchParams.set("limit", String(params.limit));
 
-  const response = await fetch(url.href);
-  if (!response.ok) throw new Error('Failed to fetch nearby places');
-  return toPage<PlaceSummary>(await response.json(), 'places');
+  const response = await fetch(url.href, { signal });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    throw new Error(payload?.error?.message ?? payload?.message ?? "Failed to fetch places");
+  }
+  return toPage<PlaceSummary>(await response.json(), "places");
 }
 
 // Place detail API
