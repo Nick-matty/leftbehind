@@ -1,12 +1,13 @@
-import { Search, Star } from "lucide-react";
-import { useState, useEffect } from "react";
+import { Link } from "react-router-dom";
+import { Search, Star, SlidersHorizontal } from "lucide-react";
+import { useEffect, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Container } from "@/layouts/container";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { fetchNearbyPlaces } from "@/lib/api-client";
+import { fetchNearbyPlaces, type PlaceSummary } from "@/lib/api-client";
 
 const PLACE_KINDS = [
   "hotel",
@@ -17,207 +18,229 @@ const PLACE_KINDS = [
   "entertainment",
   "historical",
   "nature",
-];
+] as const;
+
+const PAGE_SIZE = 20;
 
 export function ExplorePage() {
   const [query, setQuery] = useState("");
   const [selectedKind, setSelectedKind] = useState<string | null>(null);
-  const buttonVariant = selectedKind === null ? "secondary" : "primary";
-  const [places, setPlaces] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [places, setPlaces] = useState<PlaceSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(true);
+  const [total, setTotal] = useState(0);
 
-  // Debounced search: poll query every 300ms
   useEffect(() => {
-    const timer = setTimeout(() => {
-      loadPlaces();
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [query]);
+    let active = true;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setLoading(true);
+      setError(null);
+      setPage(1);
+      try {
+        const result = await fetchNearbyPlaces(
+          { q: query.trim() || undefined, kind: selectedKind ?? undefined, page: 1, limit: PAGE_SIZE },
+          controller.signal,
+        );
+        if (!active) return;
+        setPlaces(result.items);
+        setTotal(result.total);
+      } catch (cause) {
+        if (!active || (cause instanceof DOMException && cause.name === "AbortError")) return;
+        setError(cause instanceof Error ? cause.message : "Unable to load places.");
+        setPlaces([]);
+        setTotal(0);
+      } finally {
+        if (active) setLoading(false);
+      }
+    }, 250);
 
-  const loadPlaces = async (reset = false) => {
-    setLoading(true);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query, selectedKind]);
+
+  async function loadMore() {
+    if (loadingMore || loading || places.length >= total) return;
+    const nextPage = page + 1;
+    setLoadingMore(true);
     setError(null);
-    setPlaces([]);
-    setHasMore(true);
-
-    const pageSize = 20;
-
     try {
       const result = await fetchNearbyPlaces({
-        kind: selectedKind as string | undefined,
-        city: undefined,
-        country_code: undefined,
-        radius_km: 100,
-        page: reset ? 1 : page,
-        limit: pageSize,
+        q: query.trim() || undefined,
+        kind: selectedKind ?? undefined,
+        page: nextPage,
+        limit: PAGE_SIZE,
       });
-
-      const items = result.items ?? [];
-      setPlaces(items);
-      setHasMore(items.length > 0 && items.length >= pageSize);
-    } catch (e: any) {
-      setError(e.message ?? "Failed to load places");
+      setPlaces((current) => [...current, ...result.items]);
+      setPage(nextPage);
+      setTotal(result.total);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to load more places.");
     } finally {
-      setLoading(false);
+      setLoadingMore(false);
     }
-  };
+  }
 
-  // Load more
-  const loadMore = () => {
-    if (hasMore && !loading && query.trim()) {
-      setPage((p) => p + 1);
-      loadPlaces(false);
-    }
-  };
-
-  const resetSearch = () => {
+  function clearFilters() {
     setQuery("");
-    setPage(1);
-    setPlaces([]);
-    setHasMore(true);
     setSelectedKind(null);
-  };
+  }
 
   return (
-    <Container className="py-section-mobile">
-      <p className="text-overline text-clay-700">Discovery</p>
-      <h1 className="text-display-sm text-foreground mb-6">
-        Explore the catalogue
-      </h1>
+    <Container className="py-section-mobile md:py-section">
+      <div className="max-w-3xl">
+        <p className="text-overline text-clay-700">Discovery</p>
+        <h1 className="text-display-sm text-foreground">Explore the catalogue</h1>
+        <p className="mt-3 text-body-md text-muted-foreground">
+          Find hotels, restaurants and places worth adding to your next trip.
+        </p>
+      </div>
 
-      {/* Search and filter bar */}
-      <div className="flex flex-col sm:flex-row gap-4 mb-section-mobile md:mb-8">
-        <Input
-          placeholder="Search places, cities…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          autoComplete="off"
-          className="flex-1"
-          disabled={loading}
-        />
-        <div className="flex flex-wrap gap-2">
+      <section aria-label="Search and filter places" className="mt-8 space-y-4">
+        <div className="relative max-w-2xl">
+          <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-subtle-foreground" />
+          <Input
+            placeholder="Search places, cities and destinations…"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            autoComplete="off"
+            aria-label="Search places, cities and destinations"
+            className="pl-10"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="mr-1 inline-flex items-center gap-2 text-caption text-muted-foreground">
+            <SlidersHorizontal aria-hidden className="size-4" /> Category
+          </span>
+          <Button
+            size="sm"
+            variant={selectedKind === null ? "primary" : "secondary"}
+            aria-pressed={selectedKind === null}
+            onClick={() => setSelectedKind(null)}
+          >
+            All places
+          </Button>
           {PLACE_KINDS.map((kind) => (
             <Button
               key={kind}
-              variant={buttonVariant}
               size="sm"
+              variant={selectedKind === kind ? "primary" : "secondary"}
+              aria-pressed={selectedKind === kind}
               onClick={() => setSelectedKind(selectedKind === kind ? null : kind)}
-              disabled={loading}
             >
-              {kind}
+              {kind.charAt(0).toUpperCase() + kind.slice(1)}
             </Button>
           ))}
+          {(query || selectedKind) && (
+            <Button size="sm" variant="ghost" onClick={clearFilters}>
+              Clear filters
+            </Button>
+          )}
         </div>
-        {!query.trim() && (
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label="Clear search"
-            onClick={resetSearch}
-            disabled={loading}
-          >
-            <Search aria-hidden />
-          </Button>
+      </section>
+
+      <section aria-live="polite" aria-busy={loading} className="mt-8">
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <h2 className="text-title-md text-foreground">
+            {loading ? "Finding places…" : `${total} places found`}
+          </h2>
+          {selectedKind && <Badge variant="outline">{selectedKind}</Badge>}
+        </div>
+
+        {loading && (
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {Array.from({ length: 6 }, (_, index) => (
+              <div key={index} className="space-y-3 rounded-md border border-border p-4">
+                <Skeleton className="h-40 w-full" />
+                <Skeleton className="h-5 w-2/3" />
+                <Skeleton className="h-4 w-1/2" />
+              </div>
+            ))}
+          </div>
         )}
-      </div>
 
-      {/* Results or loading/empty state */}
-      {loading && (
-        <div className="mt-6 flex justify-center">
-          <Skeleton className="h-6 w-64" />
-          <Skeleton className="h-6 w-40" />
-          <Skeleton className="h-6 w-24" />
-        </div>
-      )}
+        {error && (
+          <div role="alert" className="rounded-md border border-danger/30 bg-background-sunken p-4">
+            <p className="text-body-sm text-foreground">{error}</p>
+            <Button className="mt-3" size="sm" variant="secondary" onClick={() => setQuery((value) => value)}>
+              Retry
+            </Button>
+          </div>
+        )}
 
-      {error && (
-        <div className="mt-6 p-4 border border-border rounded-md bg-background-sunken">
-          <p className="text-body-sm text-foreground">{error}</p>
-        </div>
-      )}
-
-      {!loading && !error && places.length === 0 && (
-        <div className="mt-6 p-8 text-center">
-          {selectedKind && (
-            <p className="text-body-md text-muted-foreground">
-              No {selectedKind} places found. Try a different kind or clear the search.
+        {!loading && !error && places.length === 0 && (
+          <div className="rounded-md border border-dashed border-border px-6 py-14 text-center">
+            <Search aria-hidden className="mx-auto size-7 text-subtle-foreground" />
+            <h3 className="mt-3 text-title-sm text-foreground">No matching places</h3>
+            <p className="mt-1 text-body-sm text-muted-foreground">
+              Try another search or remove a category filter.
             </p>
-          )}
-          {!selectedKind && (
-            <p className="text-body-md text-muted-foreground">
-              No places match your search. Try adjusting filters.
-            </p>
-          )}
-        </div>
-      )}
+            <Button className="mt-4" variant="secondary" size="sm" onClick={clearFilters}>
+              Clear filters
+            </Button>
+          </div>
+        )}
 
-      {places.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-          {places.map((place) => (
-            <article
-              key={place.id}
-              className="border border-border rounded-md bg-background overflow-hidden hover:shadow-md transition-shadow"
-            >
-              <a
-                href={`/place/${place.slug}`}
-                className="block"
-              >
-                {place.hero_image_path ? (
-                  <div className="h-48 bg-surface/50 flex items-center justify-center">
-                    <Search className="size-6 text-subtle-foreground" />
-                  </div>
-                ) : null}
-                <div className="p-4">
-                  <h3 className="text-sm text-foreground line-clamp-2">{place.name}</h3>
-                  <p className="text-xs text-subtle-foreground line-clamp-1">
-                    {place.city}
-                  </p>
-                  <div className="mt-2 flex items-center gap-2">
-                    <span className="font-mono text-caption">
-                      {place.distance_km !== undefined ? `${Math.round(place.distance_km)} km` : ""}
-                    </span>
-                    {place.rating_avg !== undefined && (
-                      <>
-                        <span className="text-caption">
-                          {place.rating_avg.toFixed(1)}
-                        </span>
-                        <Star className="size-3 fill-current text-star" aria-hidden />
-                        <span className="text-caption ml-1">
-                          {place.rating_count ?? 0}
-                        </span>
-                      </>
+        {!loading && places.length > 0 && (
+          <>
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {places.map((place) => (
+                <article key={place.id} className="overflow-hidden rounded-md border border-border bg-background transition-shadow hover:shadow-md">
+                  <Link to={`/place/${encodeURIComponent(place.slug)}`} className="block h-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+                    {place.hero_image_path ? (
+                      <div
+                        role="img"
+                        aria-label={place.name}
+                        className="h-44 bg-cover bg-center"
+                        style={{ backgroundImage: `url("${place.hero_image_path.replace(/"/g, "%22")}")` }}
+                      />
+                    ) : (
+                      <div className="flex h-44 items-center justify-center bg-background-sunken">
+                        <Search aria-hidden className="size-8 text-subtle-foreground" />
+                      </div>
                     )}
-                    {place.featured && (
-                      <Badge variant="outline" className="text-xs">
-                        Featured
-                      </Badge>
-                    )}
-                  </div>
-                </div>
-              </a>
-            </article>
-          ))}
-        </div>
-      )}
+                    <div className="p-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <h3 className="text-title-sm text-foreground">{place.name}</h3>
+                        <Badge variant="outline">{place.kind}</Badge>
+                      </div>
+                      <p className="mt-1 text-body-sm text-muted-foreground">
+                        {[place.city, place.country_code].filter(Boolean).join(", ") || "Location not listed"}
+                      </p>
+                      <div className="mt-3 flex items-center gap-2 text-caption text-muted-foreground">
+                        {place.rating_count > 0 ? (
+                          <>
+                            <Star aria-hidden className="size-3 fill-current text-star" />
+                            <span className="font-medium text-foreground">{Number(place.rating_avg).toFixed(1)}</span>
+                            <span>({place.rating_count} reviews)</span>
+                          </>
+                        ) : (
+                          <span>No reviews yet</span>
+                        )}
+                        {place.featured && <Badge>Featured</Badge>}
+                      </div>
+                    </div>
+                  </Link>
+                </article>
+              ))}
+            </div>
 
-      {/* Load more button */}
-      {!loading && hasMore && places.length > 0 && (
-        <div className="mt-8 text-center">
-          <Button size="icon" variant="ghost" onClick={loadMore}>
-            <Search aria-hidden /> Load more
-          </Button>
-        </div>
-      )}
-
-      {/* Permalink share note */}
-      {query.trim() && !error && (
-        <p className="mt-4 text-body-sm text-subtle-foreground">
-          Search "{query}" — results are from the published catalogue only.
-        </p>
-      )}
+            {places.length < total && (
+              <div className="mt-8 text-center">
+                <Button onClick={loadMore} disabled={loadingMore}>
+                  {loadingMore ? "Loading…" : "Load more places"}
+                </Button>
+              </div>
+            )}
+          </>
+        )}
+      </section>
     </Container>
   );
 }

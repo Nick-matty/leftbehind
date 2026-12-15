@@ -1,0 +1,56 @@
+name: LeftBehind web CI
+
+on:
+  push:
+    branches:
+      - master
+      - completion/web-release
+    paths:
+      - "apps/web/**"
+      - "packages/design-tokens/**"
+      - ".github/workflows/web-ci.yml"
+  pull_request:
+    branches:
+      - master
+    paths:
+      - "apps/web/**"
+      - "packages/design-tokens/**"
+      - ".github/workflows/web-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: leftbehind-web-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Typecheck and production build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Generate shared design tokens
+        run: npm run tokens
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build production bundle
+        run: npm run build
